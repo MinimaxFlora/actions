@@ -30,7 +30,7 @@ jobs:
 
     steps:
       - name: Build System Setup
-        uses: MinimaxFlora/MinimaxFlora@openwrt-build-setup
+        uses: MinimaxFlora/actions@openwrt-build-setup
 
       - name: Verify Build Environment
         shell: bash
