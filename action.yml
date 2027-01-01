@@ -3,7 +3,7 @@ author: MinimaxFlora
 description: Maximize available disk space for OpenWrt builds on Ubuntu 26.04.
 
 branding:
-  icon: hard-drive
+  icon: package
   color: orange
 
 inputs:
@@ -37,9 +37,9 @@ runs:
     - name: Free disk space
       shell: bash
       env:
-        ROOT_RESERVE_GB: \${{ inputs.root-reserve-gb }}
-        SWAP_SIZE_GB: \${{ inputs.swap-size-gb }}
-        BUILD_MOUNT_PATH: \${{ inputs.build-mount-path }}
+        ROOT_RESERVE_GB: ${{ inputs.root-reserve-gb }}
+        SWAP_SIZE_GB: ${{ inputs.swap-size-gb }}
+        BUILD_MOUNT_PATH: ${{ inputs.build-mount-path }}
       run: |
         set -Eeuo pipefail
 
