@@ -8,6 +8,9 @@ on:
       - action.yml
       - README.md
       - .github/workflows/test.yaml
+  pull_request:
+    branches:
+      - free-disk
   workflow_dispatch:
 
 permissions:
@@ -23,6 +26,13 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
+      - name: Record APT source configuration
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          apt_sources_hash="$(find /etc/apt -type f -print0 | sort -z | xargs -0 -r sha256sum | sha256sum | awk '{print $1}')"
+          echo "APT_SOURCES_HASH_BEFORE=$apt_sources_hash" >> "$GITHUB_ENV"
+
       - name: Free disk space
         uses: MinimaxFlora/actions@free-disk
         with:
@@ -32,12 +42,19 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
+
           . /etc/os-release
           [[ "$VERSION_ID" == "26.04" ]]
+
           tmp_fstype="$(findmnt -n -o FSTYPE --target /tmp)"
           [[ "$tmp_fstype" != "tmpfs" ]]
+
+          apt_sources_hash_after="$(find /etc/apt -type f -print0 | sort -z | xargs -0 -r sha256sum | sha256sum | awk '{print $1}')"
+          [[ "$apt_sources_hash_after" == "$APT_SOURCES_HASH_BEFORE" ]]
+
           echo "Ubuntu: $PRETTY_NAME"
           echo "/tmp filesystem: $tmp_fstype"
+          echo "APT source configuration unchanged."
           free -h
           df -Th / "$GITHUB_WORKSPACE" /mnt /tmp
 
