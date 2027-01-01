@@ -115,7 +115,7 @@ runs:
 
         log "Installing ${#packages[@]} build packages..."
 
-        sudo apt-get install -y "${packages[@]}"
+        sudo SYSTEMD_OFFLINE=1 apt-get install -y "${packages[@]}"
 
         success "OpenWrt build dependencies installed."
 
@@ -160,7 +160,7 @@ runs:
 
         log "Installing Docker components..."
 
-        sudo apt-get install -y "${docker_packages[@]}"
+        sudo SYSTEMD_OFFLINE=1 apt-get install -y "${docker_packages[@]}"
 
         success "Docker installed."
 
