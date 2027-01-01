@@ -56,7 +56,7 @@ jobs:
         uses: MinimaxFlora/actions@openwrt-build-setup
 
       - name: Checkout OpenWrt
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Build OpenWrt
         run: |
