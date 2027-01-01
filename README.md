@@ -36,7 +36,7 @@
 
 ```yaml
 - name: Build System Setup
-  uses: MinimaxFlora/MinimaxFlora@openwrt-build-setup
+  uses: MinimaxFlora/actions@openwrt-build-setup
 ```
 
 ### 完整示例
@@ -53,7 +53,7 @@ jobs:
 
     steps:
       - name: Build System Setup
-        uses: MinimaxFlora/MinimaxFlora@openwrt-build-setup
+        uses: MinimaxFlora/actions@openwrt-build-setup
 
       - name: Checkout OpenWrt
         uses: actions/checkout@v6
