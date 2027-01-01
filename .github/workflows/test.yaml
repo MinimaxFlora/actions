@@ -1,0 +1,76 @@
+name: Test Build Environment
+
+on:
+  push:
+    branches:
+      - openwrt-build-setup
+    paths:
+      - action.yml
+      - sources-26.04.list
+      - .github/workflows/test.yaml
+
+  pull_request:
+    branches:
+      - openwrt-build-setup
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-environment-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Ubuntu 26.04 / x86_64
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Build System Setup
+        uses: MinimaxFlora/MinimaxFlora@openwrt-build-setup
+
+      - name: Verify Build Environment
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          commands=(
+            gcc
+            g++
+            clang
+            ld.lld
+            make
+            cmake
+            git
+            python3
+            wget
+            curl
+            rsync
+            qemu-img
+            mksquashfs
+          )
+
+          for cmd in "${commands[@]}"; do
+            if ! command -v "$cmd" >/dev/null 2>&1; then
+              echo "::error::Missing command: $cmd"
+              exit 1
+            fi
+          done
+
+          echo "✓ Build dependencies verified."
+
+      - name: Verify Docker
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          docker info >/dev/null
+          docker run --rm hello-world
+
+          echo "✓ Docker verified."
+
+      - name: Test Completed
+        run: echo "OpenWrt build environment test passed."
