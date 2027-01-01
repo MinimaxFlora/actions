@@ -1,22 +1,21 @@
-# Free disk space for OpenWrt builds
+# Free disk space
 
-为 GitHub Actions 的 **Ubuntu 26.04** Runner 释放并整合磁盘空间，适合 OpenWrt 等大型源码编译任务。
+为 GitHub Actions **Ubuntu 26.04** Runner 释放磁盘空间，并在条件满足时整合根文件系统与 `/mnt` 的可用空间，适用于 OpenWrt 等大型源码编译任务。
 
-## 特性
+## 功能
 
-- **Ubuntu 26.04 适配**：测试工作流固定使用 \`ubuntu-26.04\`。
-- **处理 /tmp tmpfs 限制**：检测到 \`/tmp\` 使用 tmpfs 时，将其卸载并恢复为根磁盘目录，避免大型编译任务触发临时文件配额限制。
-- **清理预装工具**：移除 Android SDK、Google Cloud SDK、JVM、多个版本的 Clang/LLVM、.NET、Swift 等非编译必需组件。
-- **释放 /opt 空间**：清理非 Runner 目录，保留 Runner 相关目录。
-- **可配置 Swap**：默认创建 4 GiB Swap，可设置为 0 禁用。
-- **整合磁盘空间**：当 \`/\` 与 \`/mnt\` 位于不同文件系统时，使用 loop + LVM + XFS 将可用空间整合到构建目录。
-- **兼容运行用户**：自动获取当前 Runner 的 UID/GID，不假定用户名固定为 \`runner\`。
+- **Ubuntu 26.04**：面向 `ubuntu-26.04` GitHub-hosted Runner。
+- **清理预装软件**：移除 Android SDK、Google Cloud SDK、JVM、Clang/LLVM、.NET、Swift 等非构建必需组件。
+- **处理 /tmp**：检测到 `/tmp` 使用 tmpfs 时，将其切换到 Runner 磁盘，避免临时文件配额限制。
+- **Swap 管理**：默认在 `/mnt` 创建 4 GiB Swap，可设置为 0 禁用。
+- **空间整合**：当 `/` 与 `/mnt` 属于不同文件系统，且 LVM/XFS 工具已存在时，使用 loop、LVM 和 XFS 整合可用空间。
+- **Runner 用户兼容**：自动获取当前执行用户的 UID/GID，不假定用户名为 `runner`。
 
 ## 使用方法
 
-将 Action 放在 **Checkout 之前**：
+建议在 Checkout、下载源码和编译步骤之前执行：
 
-\`\`\`yaml
+```yaml
 name: OpenWrt Build
 
 on:
@@ -36,38 +35,48 @@ jobs:
         run: |
           df -Th
           # OpenWrt build commands
-\`\`\`
+```
 
 ## 输入参数
 
 | 参数 | 默认值 | 说明 |
 |---|---:|---|
-| \`root-reserve-gb\` | \`2\` | 根文件系统保留空间，单位 GiB |
-| \`swap-size-gb\` | \`4\` | 创建 Swap 的大小，单位 GiB；设为 \`0\` 禁用 |
-| \`build-mount-path\` | \`GITHUB_WORKSPACE\` | 整合后的构建空间挂载目录，必须为绝对路径 |
+| `root-reserve-gb` | `2` | 根文件系统至少保留的空间，单位 GiB |
+| `swap-size-gb` | `4` | 在 `/mnt` 创建的 Swap 大小，单位 GiB；设为 `0` 禁用 |
+| `build-mount-path` | `GITHUB_WORKSPACE` | 整合后的构建空间挂载目录，必须是绝对路径 |
 
-自定义参数示例：
+自定义参数：
 
-\`\`\`yaml
+```yaml
 - name: Free disk space
   uses: MinimaxFlora/actions@free-disk
   with:
     root-reserve-gb: 2
     swap-size-gb: 4
-\`\`\`
+    build-mount-path: ${{ github.workspace }}
+```
+
+## 设计边界
+
+本 Action **只负责 Runner 磁盘清理、Swap 和可选的存储空间整合**：
+
+- 不配置或替换 APT 软件源。
+- 不执行 `apt-get update`。
+- 不安装系统软件包、OpenWrt 编译依赖或 Docker。
+- 如果缺少 LVM/XFS 工具，会发出警告并跳过空间整合，不会为了安装工具而修改系统软件源。
+- 不负责 OpenWrt 编译环境初始化；编译依赖和 Docker 应由独立的 `openwrt-build-setup` Action 处理。
 
 ## 注意事项
 
-- 必须在 Ubuntu 26.04 GitHub-hosted Runner 上运行，并需要 sudo 权限。
-- 建议在 Checkout、下载源码和编译步骤之前执行。
-- Action 会删除 Runner 中预装的部分开发工具和缓存；这是面向一次性构建 Runner 的破坏性清理操作。
-- 如果需要在整合不同文件系统时缺少 LVM/XFS 工具，Action 会尝试通过 APT 安装 \`lvm2\` 和 \`xfsprogs\`。
-- 当 \`/\` 与 \`/mnt\` 本身位于同一文件系统时，不执行 LVM 整合，只执行清理和 Swap 配置。
-- \`/tmp\` 的 tmpfs 处理针对 Ubuntu 26.04 Runner 的临时目录配额问题；不会改变 Ubuntu 系统版本。
+- 仅面向 Ubuntu 26.04 GitHub-hosted Runner，执行时需要 sudo 权限。
+- 会删除 Runner 预装的部分开发工具和缓存，属于面向一次性 Runner 的破坏性清理操作。
+- 建议在 Checkout 之前运行，避免清理或挂载操作影响已下载的工作区内容。
+- 当 `/` 与 `/mnt` 位于同一文件系统时，不执行 LVM 整合。
+- `root-reserve-gb` 用于避免整合空间时耗尽根文件系统；`/mnt` 也会为 Swap 和系统运行保留空间。
 
 ## 上游参考
 
-本 Action 参考 [sbwml/actions](https://github.com/sbwml/actions) 的 \`free-disk\` 分支，并针对 Ubuntu 26.04 Runner 的目录布局、工具版本及临时目录行为进行了适配。
+参考 [sbwml/actions](https://github.com/sbwml/actions) 的 `free-disk` 分支，并针对 Ubuntu 26.04 Runner 进行独立适配。
 
 ## License
 
