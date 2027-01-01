@@ -57,6 +57,9 @@ runs:
           exit 1
         fi
 
+        ROOT_RESERVE_GB=$((10#$ROOT_RESERVE_GB))
+        SWAP_SIZE_GB=$((10#$SWAP_SIZE_GB))
+
         if [[ -z "$BUILD_MOUNT_PATH" ]]; then
           BUILD_MOUNT_PATH="$GITHUB_WORKSPACE"
         fi
@@ -120,7 +123,7 @@ runs:
         mnt_device="$(stat -c '%d' /mnt)"
 
         if [[ "$root_device" != "$mnt_device" ]]; then
-          required_tools=(losetup pvcreate vgcreate lvcreate mkfs.xfs)
+          required_tools=(losetup pvcreate vgcreate vgs lvcreate mkfs.xfs)
           missing_tools=()
 
           for tool in "${required_tools[@]}"; do
@@ -133,34 +136,36 @@ runs:
             echo "::warning::Skipping storage integration; missing tools: ${missing_tools[*]}. This action does not install packages or modify APT sources."
           else
             root_available="$(df -B1 --output=avail / | tail -n 1 | tr -d ' ')"
-          mnt_available="$(df -B1 --output=avail /mnt | tail -n 1 | tr -d ' ')"
-          root_reserve=$((ROOT_RESERVE_GB * GIB))
+            mnt_available="$(df -B1 --output=avail /mnt | tail -n 1 | tr -d ' ')"
+            root_reserve=$((ROOT_RESERVE_GB * GIB))
+            mnt_reserve=$(((SWAP_SIZE_GB + 1) * GIB))
 
-          if (( root_available <= root_reserve + GIB )); then
-            echo "::error::Insufficient free space on / after applying root-reserve-gb."
-            exit 1
-          fi
+            if (( root_available <= root_reserve + GIB )); then
+              echo "::warning::Skipping storage integration; insufficient free space on /."
+            elif (( mnt_available <= mnt_reserve )); then
+              echo "::warning::Skipping storage integration; insufficient free space on /mnt."
+            else
+              root_image_size=$((root_available - root_reserve))
+              mnt_image_size=$((mnt_available - mnt_reserve))
 
-          root_image_size=$((root_available - root_reserve))
-          mnt_image_size="$mnt_available"
+              sudo truncate -s "$mnt_image_size" /mnt/mnt.img
+              sudo truncate -s "$root_image_size" /root/root.img
 
-          sudo truncate -s "$mnt_image_size" /mnt/mnt.img
-          sudo truncate -s "$root_image_size" /root/root.img
+              loop_mnt="$(sudo losetup --find --show /mnt/mnt.img)"
+              loop_root="$(sudo losetup --find --show /root/root.img)"
 
-          loop_mnt="$(sudo losetup --find --show /mnt/mnt.img)"
-          loop_root="$(sudo losetup --find --show /root/root.img)"
+              vg_name="ghbuild"
+              if sudo vgs "$vg_name" >/dev/null 2>&1; then
+                echo "::error::LVM volume group '$vg_name' already exists."
+                exit 1
+              fi
 
-          vg_name="ghbuild"
-          if sudo vgs "$vg_name" >/dev/null 2>&1; then
-            echo "::error::LVM volume group '$vg_name' already exists."
-            exit 1
-          fi
-
-          sudo pvcreate -ff -y "$loop_mnt" "$loop_root"
-          sudo vgcreate "$vg_name" "$loop_mnt" "$loop_root"
-          sudo lvcreate --yes --extents 100%FREE --name runner "$vg_name"
-          sudo mkfs.xfs -f "/dev/$vg_name/runner"
-          sudo mount "/dev/$vg_name/runner" "$BUILD_MOUNT_PATH"
+              sudo pvcreate -ff -y "$loop_mnt" "$loop_root"
+              sudo vgcreate "$vg_name" "$loop_mnt" "$loop_root"
+              sudo lvcreate --yes --extents 100%FREE --name runner "$vg_name"
+              sudo mkfs.xfs -f "/dev/$vg_name/runner"
+              sudo mount "/dev/$vg_name/runner" "$BUILD_MOUNT_PATH"
+            fi
           fi
         else
           echo "/ and /mnt are on the same filesystem; using the available root filesystem space."
