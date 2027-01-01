@@ -1,85 +1,176 @@
-name: 'Free disk space'
-description: 'Maximize the available disk space for OpenWrt build job'
+name: Free disk space
+author: MinimaxFlora
+description: Maximize available disk space for OpenWrt builds on Ubuntu 26.04.
+
 branding:
-  icon: 'crop'
-  color: 'orange'
+  icon: hard-drive
+  color: orange
+
 inputs:
   root-reserve-gb:
-    description: 'Space to be left free on the root filesystem, in GB.'
+    description: Space to keep free on the root filesystem, in GiB.
     required: false
-    default: '2'
+    default: "2"
   swap-size-gb:
-    description: 'Swap space to create, in GB.'
+    description: Swap size to create on /mnt, in GiB. Set to 0 to disable.
     required: false
-    default: '4'
+    default: "4"
   build-mount-path:
-    description: 'Absolute path to the mount point where the build space will be available, defaults to github.workspace if unset.'
+    description: Absolute build mount path. Defaults to GITHUB_WORKSPACE.
     required: false
+    default: ""
+
 runs:
-  using: "composite"
+  using: composite
   steps:
-    - name: Show system
+    - name: Show runner information
       shell: bash
       run: |
-        echo -e "\e[1;32mMemory:\e[0m"
-        free -h
-        echo -e "\e[1;32mStorage:\e[0m"
-        df -Th / /mnt
+        set -Eeuo pipefail
+        echo "::group::Runner information"
+        cat /etc/os-release
         echo
+        free -h
+        df -Th / /mnt /tmp
+        echo "::endgroup::"
 
     - name: Free disk space
       shell: bash
+      env:
+        ROOT_RESERVE_GB: \${{ inputs.root-reserve-gb }}
+        SWAP_SIZE_GB: \${{ inputs.swap-size-gb }}
+        BUILD_MOUNT_PATH: \${{ inputs.build-mount-path }}
       run: |
-        BUILD_MOUNT_PATH="${{ inputs.build-mount-path }}"
-        if [[ -z "$BUILD_MOUNT_PATH" ]]; then
-          BUILD_MOUNT_PATH="${{ github.workspace }}"
+        set -Eeuo pipefail
+
+        readonly GIB=$((1024 * 1024 * 1024))
+        readonly RUNNER_UID="$(id -u)"
+        readonly RUNNER_GID="$(id -g)"
+
+        if [[ ! "$ROOT_RESERVE_GB" =~ ^[0-9]+$ ]]; then
+          echo "::error::root-reserve-gb must be a non-negative integer."
+          exit 1
         fi
+
+        if [[ ! "$SWAP_SIZE_GB" =~ ^[0-9]+$ ]]; then
+          echo "::error::swap-size-gb must be a non-negative integer."
+          exit 1
+        fi
+
+        if [[ -z "$BUILD_MOUNT_PATH" ]]; then
+          BUILD_MOUNT_PATH="$GITHUB_WORKSPACE"
+        fi
+
+        if [[ "$BUILD_MOUNT_PATH" != /* || "$BUILD_MOUNT_PATH" == "/" ]]; then
+          echo "::error::build-mount-path must be an absolute path other than /."
+          exit 1
+        fi
+
         sudo mkdir -p "$BUILD_MOUNT_PATH"
-        sudo find /opt -mindepth 1 -maxdepth 1 ! -name "*runner*" -exec rm -rf {} \;
-        sudo rm -rf /usr/local/lib/android \
-         /usr/lib/google-cloud-sdk \
-         /usr/lib/jvm \
-         /usr/lib/{clang-16,clang-17,llvm-16,llvm-17} \
-         /usr/local/aws* \
-         /usr/local/julia* \
-         /usr/local/share/{chromium,powershell,vcpkg} \
-         /usr/share/dotnet \
-         /usr/share/swift
+
+        echo "::group::Ubuntu 26.04 temporary directory"
+        tmp_fstype="$(findmnt -n -o FSTYPE --target /tmp || true)"
+        if [[ "$tmp_fstype" == "tmpfs" ]]; then
+          echo "Moving /tmp from tmpfs to the runner disk to avoid tmpfs quota limits."
+          sudo systemctl mask tmp.mount || true
+          sudo umount -l /tmp
+          sudo install -d -m 1777 /tmp
+        fi
+        echo "Current /tmp filesystem: $(findmnt -n -o FSTYPE --target /tmp || echo unknown)"
+        echo "::endgroup::"
+
+        echo "::group::Remove preinstalled software not required for OpenWrt builds"
+        sudo find /opt -mindepth 1 -maxdepth 1 ! -iname '*runner*' -exec rm -rf -- {} +
+        sudo rm -rf \
+          /usr/local/lib/android \
+          /usr/lib/google-cloud-sdk \
+          /usr/lib/jvm \
+          /usr/lib/clang-* \
+          /usr/lib/llvm-* \
+          /usr/local/aws* \
+          /usr/local/julia* \
+          /usr/local/share/chromium \
+          /usr/local/share/powershell \
+          /usr/local/share/vcpkg \
+          /usr/share/dotnet \
+          /usr/share/swift
+        echo "::endgroup::"
+
+        echo "::group::Configure swap"
         sudo swapoff -a
-        sudo rm -f /swapfile
-        if [[ "${{ inputs.swap-size-gb }}" != 0 ]]; then
-          echo "::group::  Create SWAP"
-          sudo dd if=/dev/zero of="/mnt/swapfile" bs=1G count=${{ inputs.swap-size-gb }}
+        sudo rm -f /swapfile /mnt/swapfile
+
+        if (( SWAP_SIZE_GB > 0 )); then
+          available_mnt="$(df -B1 --output=avail /mnt | tail -n 1 | tr -d ' ')"
+          required_swap=$((SWAP_SIZE_GB * GIB))
+          if (( available_mnt < required_swap + GIB )); then
+            echo "::error::Not enough free space on /mnt to create $SWAP_SIZE_GB GiB swap."
+            exit 1
+          fi
+
+          sudo dd if=/dev/zero of=/mnt/swapfile bs=1M count=$((SWAP_SIZE_GB * 1024)) status=none
           sudo chmod 600 /mnt/swapfile
           sudo mkswap /mnt/swapfile
           sudo swapon /mnt/swapfile
-          echo "::endgroup::"
         fi
-        root_dev=$(df / | awk 'NR==2 {print $1}')
-        mnt_dev=$(df /mnt | awk 'NR==2 {print $1}')
-        if [[ "$root_dev" != "$mnt_dev" ]]; then
-          echo "::group::  Create Volume Group"
-          mnt_size=$(expr $(df -h /mnt | tail -1 | awk '{print $4}' | sed 's/[[:alpha:]]//g' | sed 's/\..*//') - ${{ inputs.swap-size-gb }})
-          root_size=$(expr $(df -h / | tail -1 | awk '{print $4}' | sed 's/[[:alpha:]]//g' | sed 's/\..*//') - ${{ inputs.root-reserve-gb }})
-          sudo truncate -s "$mnt_size"G /mnt/mnt.img
-          sudo truncate -s "$root_size"G /root.img
-          sudo losetup /dev/loop6 /mnt/mnt.img
-          sudo losetup /dev/loop7 /root.img
-          sudo pvcreate /dev/loop6
-          sudo pvcreate /dev/loop7
-          sudo vgcreate github /dev/loop6 /dev/loop7
-          sudo lvcreate -n runner -l 100%FREE github
-          sudo mkfs.xfs /dev/mapper/github-runner
-          sudo mount /dev/mapper/github-runner "$BUILD_MOUNT_PATH"
-          echo "::endgroup::"
-        fi
-        sudo chown -R runner:runner "$BUILD_MOUNT_PATH"
-        sudo sysctl -w vm.drop_caches=3
+        echo "::endgroup::"
 
-    - name: Disk space report after modification
+        echo "::group::Prepare build storage"
+        root_device="$(stat -c '%d' /)"
+        mnt_device="$(stat -c '%d' /mnt)"
+
+        if [[ "$root_device" != "$mnt_device" ]]; then
+          if ! command -v pvcreate >/dev/null 2>&1 || \
+             ! command -v vgcreate >/dev/null 2>&1 || \
+             ! command -v lvcreate >/dev/null 2>&1 || \
+             ! command -v mkfs.xfs >/dev/null 2>&1; then
+            echo "Installing LVM and XFS utilities required to combine runner filesystems."
+            sudo apt-get update
+            sudo apt-get install -y lvm2 xfsprogs
+          fi
+
+          root_available="$(df -B1 --output=avail / | tail -n 1 | tr -d ' ')"
+          mnt_available="$(df -B1 --output=avail /mnt | tail -n 1 | tr -d ' ')"
+          root_reserve=$((ROOT_RESERVE_GB * GIB))
+
+          if (( root_available <= root_reserve + GIB )); then
+            echo "::error::Insufficient free space on / after applying root-reserve-gb."
+            exit 1
+          fi
+
+          root_image_size=$((root_available - root_reserve))
+          mnt_image_size="$mnt_available"
+
+          sudo truncate -s "$mnt_image_size" /mnt/mnt.img
+          sudo truncate -s "$root_image_size" /root/root.img
+
+          loop_mnt="$(sudo losetup --find --show /mnt/mnt.img)"
+          loop_root="$(sudo losetup --find --show /root/root.img)"
+
+          vg_name="ghbuild"
+          if sudo vgs "$vg_name" >/dev/null 2>&1; then
+            echo "::error::LVM volume group '$vg_name' already exists."
+            exit 1
+          fi
+
+          sudo pvcreate -ff -y "$loop_mnt" "$loop_root"
+          sudo vgcreate "$vg_name" "$loop_mnt" "$loop_root"
+          sudo lvcreate --yes --extents 100%FREE --name runner "$vg_name"
+          sudo mkfs.xfs -f "/dev/$vg_name/runner"
+          sudo mount "/dev/$vg_name/runner" "$BUILD_MOUNT_PATH"
+        else
+          echo "/ and /mnt are on the same filesystem; using the available root filesystem space."
+        fi
+
+        sudo chown -R "$RUNNER_UID:$RUNNER_GID" "$BUILD_MOUNT_PATH"
+        sudo sysctl -w vm.drop_caches=3
+        echo "::endgroup::"
+
+    - name: Disk space report
       shell: bash
       run: |
-        echo -e "\n\e[1;32mMemory:\e[0m"
-        sudo free -h
-        echo -e "\e[1;32mAvailable Storage:\e[0m"
-        sudo df -Th
+        set -Eeuo pipefail
+        echo "::group::Available resources after optimization"
+        free -h
+        df -Th / "$GITHUB_WORKSPACE" /mnt /tmp
+        echo "::endgroup::"

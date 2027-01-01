@@ -1,24 +1,43 @@
-name: Test
+name: Test Free Disk Action
 
 on:
+  push:
+    branches:
+      - free-disk
+    paths:
+      - action.yml
+      - README.md
+      - .github/workflows/test.yaml
   workflow_dispatch:
-  schedule:
-    # weekly, randomly chosen time
-    - cron: "17 18 * * 0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: free-disk-test-\${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  build:
-    name: Test
-    runs-on: ubuntu-24.04
-    defaults:
-      run:
-        shell: bash
-
+  test:
+    name: Ubuntu 26.04 / x86_64
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
     steps:
-    - name: Free disk space
-      uses: sbwml/actions@free-disk
+      - name: Free disk space
+        uses: MinimaxFlora/actions@free-disk
 
-    - name: Show system
-      run: |
-        free -h
-        df -Th
+      - name: Verify Ubuntu 26.04 and temporary directory
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          . /etc/os-release
+          [[ "$VERSION_ID" == "26.04" ]]
+          tmp_fstype="$(findmnt -n -o FSTYPE --target /tmp)"
+          [[ "$tmp_fstype" != "tmpfs" ]]
+          echo "Ubuntu: $PRETTY_NAME"
+          echo "/tmp filesystem: $tmp_fstype"
+          free -h
+          df -Th / "$GITHUB_WORKSPACE" /mnt /tmp
+
+      - name: Test completed
+        run: echo "Ubuntu 26.04 free-disk test passed."
