@@ -29,7 +29,7 @@ jobs:
         uses: MinimaxFlora/actions@free-disk
 
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Build OpenWrt
         run: |

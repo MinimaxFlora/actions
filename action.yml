@@ -23,17 +23,6 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Show runner information
-      shell: bash
-      run: |
-        set -Eeuo pipefail
-        echo "::group::Runner information"
-        cat /etc/os-release
-        echo
-        free -h
-        df -Th / /mnt /tmp
-        echo "::endgroup::"
-
     - name: Free disk space
       shell: bash
       env:
@@ -83,6 +72,20 @@ runs:
         echo "::endgroup::"
 
         echo "::group::Remove preinstalled software not required for OpenWrt builds"
+        llvm_packages=()
+        while IFS= read -r package; do
+          llvm_packages+=("$package")
+        done < <(dpkg-query -W -f='${Package}\n' | grep -E '^(clang|llvm|lld|lldb|libclang[0-9]*(t64)?|libllvm[0-9]*(t64)?|liblldb[0-9]*(t64)?)(-[a-z0-9]+)*$' || true)
+        for list_file in /var/lib/dpkg/info/*.list; do
+          if grep -qE '^/usr/lib/(llvm|clang)-' "$list_file"; then
+            package="$(basename "$list_file" .list)"
+            llvm_packages+=("${package%%:*}")
+          fi
+        done
+        if (( ${#llvm_packages[@]} > 0 )); then
+          mapfile -t llvm_packages < <(printf '%s\n' "${llvm_packages[@]}" | sort -u)
+          sudo DEBIAN_FRONTEND=noninteractive apt-get purge -y "${llvm_packages[@]}"
+        fi
         sudo find /opt -mindepth 1 -maxdepth 1 ! -iname '*runner*' -exec rm -rf -- {} +
         sudo rm -rf \
           /usr/local/lib/android \
@@ -175,11 +178,3 @@ runs:
         sudo sysctl -w vm.drop_caches=3
         echo "::endgroup::"
 
-    - name: Disk space report
-      shell: bash
-      run: |
-        set -Eeuo pipefail
-        echo "::group::Available resources after optimization"
-        free -h
-        df -Th / "$GITHUB_WORKSPACE" /mnt /tmp
-        echo "::endgroup::"
