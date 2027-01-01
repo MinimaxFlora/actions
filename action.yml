@@ -100,6 +100,12 @@ runs:
           /usr/local/share/vcpkg \
           /usr/share/dotnet \
           /usr/share/swift
+        for link in /etc/alternatives/*; do
+          if [[ -L "$link" && ! -e "$link" ]]; then
+            sudo rm -f "$link" "/var/lib/dpkg/alternatives/$(basename "$link")"
+          fi
+        done
+        sudo find /usr/bin /usr/local/bin -maxdepth 1 -xtype l -delete
         echo "::endgroup::"
 
         echo "::group::Configure swap"
