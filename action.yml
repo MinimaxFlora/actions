@@ -120,16 +120,19 @@ runs:
         mnt_device="$(stat -c '%d' /mnt)"
 
         if [[ "$root_device" != "$mnt_device" ]]; then
-          if ! command -v pvcreate >/dev/null 2>&1 || \
-             ! command -v vgcreate >/dev/null 2>&1 || \
-             ! command -v lvcreate >/dev/null 2>&1 || \
-             ! command -v mkfs.xfs >/dev/null 2>&1; then
-            echo "Installing LVM and XFS utilities required to combine runner filesystems."
-            sudo apt-get update
-            sudo apt-get install -y lvm2 xfsprogs
-          fi
+          required_tools=(losetup pvcreate vgcreate lvcreate mkfs.xfs)
+          missing_tools=()
 
-          root_available="$(df -B1 --output=avail / | tail -n 1 | tr -d ' ')"
+          for tool in "${required_tools[@]}"; do
+            if ! command -v "$tool" >/dev/null 2>&1; then
+              missing_tools+=("$tool")
+            fi
+          done
+
+          if (( ${#missing_tools[@]} > 0 )); then
+            echo "::warning::Skipping storage integration; missing tools: ${missing_tools[*]}. This action does not install packages or modify APT sources."
+          else
+            root_available="$(df -B1 --output=avail / | tail -n 1 | tr -d ' ')"
           mnt_available="$(df -B1 --output=avail /mnt | tail -n 1 | tr -d ' ')"
           root_reserve=$((ROOT_RESERVE_GB * GIB))
 
@@ -158,11 +161,12 @@ runs:
           sudo lvcreate --yes --extents 100%FREE --name runner "$vg_name"
           sudo mkfs.xfs -f "/dev/$vg_name/runner"
           sudo mount "/dev/$vg_name/runner" "$BUILD_MOUNT_PATH"
+          fi
         else
           echo "/ and /mnt are on the same filesystem; using the available root filesystem space."
         fi
 
-        sudo chown -R "$RUNNER_UID:$RUNNER_GID" "$BUILD_MOUNT_PATH"
+        sudo chown "$RUNNER_UID:$RUNNER_GID" "$BUILD_MOUNT_PATH"
         sudo sysctl -w vm.drop_caches=3
         echo "::endgroup::"
 
