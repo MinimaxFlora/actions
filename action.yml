@@ -93,7 +93,7 @@ runs:
         log "Downloading Ubuntu 26.04 repository configuration..."
 
         sudo curl -fsSL \
-          https://raw.githubusercontent.com/MinimaxFlora/MinimaxFlora/openwrt-build-setup/sources-26.04.list \
+          https://raw.githubusercontent.com/MinimaxFlora/actions/openwrt-build-setup/sources-26.04.list \
           -o /etc/apt/sources.list
 
         log "Updating package indexes..."
