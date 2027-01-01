@@ -108,7 +108,7 @@ runs:
             exit 1
           fi
 
-          sudo dd if=/dev/zero of=/mnt/swapfile bs=1M count=$((SWAP_SIZE_GB * 1024)) status=none
+          sudo fallocate -l "$SWAP_SIZE_GB"G /mnt/swapfile
           sudo chmod 600 /mnt/swapfile
           sudo mkswap /mnt/swapfile
           sudo swapon /mnt/swapfile
