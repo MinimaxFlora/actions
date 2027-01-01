@@ -25,6 +25,8 @@ jobs:
     steps:
       - name: Free disk space
         uses: MinimaxFlora/actions@free-disk
+        with:
+          swap-size-gb: 0
 
       - name: Verify Ubuntu 26.04 and temporary directory
         shell: bash
