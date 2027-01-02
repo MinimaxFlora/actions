@@ -1,179 +1,38 @@
-name: OpenWrt Build Environment Setup
-author: MinimaxFlora
-description: Set up Ubuntu 26.04 build dependencies and Docker for OpenWrt.
-
+name: 'OpenWrt Build Setup'
+description: 'Set up OpenWrt build environment on Ubuntu 26.04'
 runs:
-  using: composite
+  using: "composite"
   steps:
-    - name: Setup OpenWrt Build Environment
+    - name: Build System Setup
       shell: bash
       env:
         DEBIAN_FRONTEND: noninteractive
       run: |
-        set -Eeuo pipefail
-
-        readonly BLUE='\033[1;34m'
-        readonly GREEN='\033[1;32m'
-        readonly RED='\033[1;31m'
-        readonly RESET='\033[0m'
-
-        log() {
-          printf "${BLUE}==>${RESET} %s\n" "$1"
-        }
-
-        success() {
-          printf "${GREEN}✓${RESET} %s\n" "$1"
-        }
-
-        error() {
-          printf "${RED}✗${RESET} %s\n" "$1" >&2
-        }
-
-        section() {
-          printf '\n::group::%s\n' "$1"
-        }
-
-        end_section() {
-          printf '::endgroup::\n'
-        }
-
-        on_error() {
-          local exit_code=$?
-          local line="${BASH_LINENO[0]:-unknown}"
-
-          error "Command failed at line ${line} (exit code: ${exit_code})"
-          exit "$exit_code"
-        }
-
-        trap on_error ERR
-
-        section "System Information"
-
-        . /etc/os-release
-
-        if [[ "$ID" != "ubuntu" || "$VERSION_ID" != "26.04" ]]; then
-          echo "::error::Ubuntu 26.04 is required."
-          exit 1
-        fi
-
-        ARCH="$(dpkg --print-architecture)"
-
-        log "Operating System : ${PRETTY_NAME}"
-        log "Architecture     : ${ARCH}"
-        log "Kernel           : $(uname -r)"
-
-        success "System requirements verified."
-
-        end_section
-
-        section "Configure APT Sources"
-
-        log "Removing existing APT source configurations..."
-
         sudo rm -rf /etc/apt/sources.list.d
-        sudo install -d -m 0755 /etc/apt/sources.list.d
-
-        log "Downloading Ubuntu 26.04 repository configuration..."
-
-        sudo curl -fsSL \
-          https://raw.githubusercontent.com/MinimaxFlora/actions/openwrt-build-setup/sources-26.04.list \
-          -o /etc/apt/sources.list
-
-        log "Updating package indexes..."
-
+        sudo bash -c "curl -skL https://raw.githubusercontent.com/MinimaxFlora/actions/openwrt-build-setup/sources-26.04.list > /etc/apt/sources.list"
         sudo apt-get update
-
-        success "APT sources configured."
-
-        end_section
-
-        section "Install OpenWrt Build Dependencies"
-
-        packages=(
-          ack antlr3 asciidoc autoconf automake autopoint binutils bison
-          build-essential bzip2 ccache clang cmake cpio curl
-
-          device-tree-compiler ecj fastjar flex gawk gettext
-          gcc-multilib g++-multilib git gperf haveged help2man intltool
-
-          lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev
-          libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev
-          libncurses-dev libpython3-dev libreadline-dev
-          libssl-dev libtool libyaml-dev libgnutls28-dev
-
-          lld llvm
-
-          python3 python3-pip python3-ply python3-docutils
-          python3-pyelftools
-
-          genisoimage lrzsz msmtp nano ninja-build 7zip
-          patch pkgconf qemu-utils re2c rsync scons
-          squashfs-tools subversion swig texinfo uglifyjs
-          upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd
-          libicu-dev
-        )
-
-        log "Installing ${#packages[@]} build packages..."
-
-        sudo SYSTEMD_OFFLINE=1 apt-get install -y "${packages[@]}"
-
-        success "OpenWrt build dependencies installed."
-
-        end_section
-
-        section "Configure Docker Repository"
-
-        log "Installing Docker repository signing key..."
-
-        sudo install -d -m 0755 /etc/apt/keyrings
-
-        curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
-          | sudo gpg --dearmor --yes \
-            -o /etc/apt/keyrings/docker.gpg
-
-        sudo chmod a+r /etc/apt/keyrings/docker.gpg
-
-        log "Adding Docker repository for ${VERSION_CODENAME}..."
-
-        printf 'deb [arch=%s signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu %s stable\n' \
-          "$ARCH" "$VERSION_CODENAME" \
-          | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
-
-        log "Updating package indexes..."
-
+        sudo SYSTEMD_OFFLINE=1 apt-get install -y \
+          ack antlr3 asciidoc autoconf automake autopoint binutils \
+          bison build-essential bzip2 ccache cmake coreutils cpio curl \
+          device-tree-compiler ecj fastjar file flex g++ \
+          g++-multilib gawk gcc-multilib genisoimage gettext git \
+          gperf haveged help2man intltool jq lib32gcc-s1 \
+          libc6-dev-i386 libelf-dev libfuse-dev libglib2.0-dev libgmp3-dev \
+          libgnutls28-dev libicu-dev libltdl-dev libmpc-dev libmpfr-dev \
+          libncurses-dev libplist-utils libpython3-dev libreadline-dev \
+          libssl-dev libtool libyaml-dev lrzsz msmtp nano ninja-build \
+          patch pkgconf python3 python3-docutils python3-pip python3-ply \
+          python3-pyelftools qemu-utils re2c rename rsync scons \
+          7zip squashfs-tools subversion swig texinfo uglifyjs unzip \
+          upx-ucl vim wget xmlto xxd zlib1g-dev zstd
+        sudo mkdir -p /etc/apt/sources.list.d /etc/apt/keyrings
+        curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo gpg --dearmor --yes -o /etc/apt/keyrings/docker.gpg
+        echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $(lsb_release -cs) stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
         sudo apt-get update
-
-        success "Docker repository configured."
-
-        end_section
-
-        section "Install Docker"
-
-        docker_packages=(
-          containerd.io
-          docker-buildx-plugin
-          docker-ce
-          docker-ce-cli
-          docker-ce-rootless-extras
-          docker-compose-plugin
-        )
-
-        log "Installing Docker components..."
-
-        sudo SYSTEMD_OFFLINE=1 apt-get install -y "${docker_packages[@]}"
-
-        success "Docker installed."
-
-        end_section
-
-        section "Cleanup"
-
-        log "Cleaning APT cache..."
-
+        sudo SYSTEMD_OFFLINE=1 apt-get install -y \
+          containerd.io docker-buildx-plugin docker-ce \
+          docker-ce-cli docker-ce-rootless-extras docker-compose-plugin
+        if [ -f /usr/libexec/docker/docker-init ]; then
+          sudo ln -sf /usr/libexec/docker/docker-init /usr/local/bin/docker-init
+        fi
         sudo apt-get clean
-        sudo rm -rf /var/lib/apt/lists/*
-
-        success "APT cache cleaned."
-
-        end_section
-
