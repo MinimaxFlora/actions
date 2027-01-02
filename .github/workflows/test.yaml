@@ -1,0 +1,21 @@
+name: Test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Test
+    runs-on: ubuntu-26.04
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+    - name: Install-LLVM
+      uses: MinimaxFlora/actions@install-llvm
+
+    - name: Show system
+      run: |
+        free -h
+        df -Th
