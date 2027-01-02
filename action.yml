@@ -1,186 +1,100 @@
-name: Free disk space
-author: MinimaxFlora
-description: Maximize available disk space for OpenWrt builds on Ubuntu 26.04.
-
+name: 'Free disk space'
+description: 'Maximize the available disk space for OpenWrt build job'
 branding:
-  icon: package
-  color: orange
-
+  icon: 'crop'
+  color: 'orange'
 inputs:
   root-reserve-gb:
-    description: Space to keep free on the root filesystem, in GiB.
+    description: 'Space to be left free on the root filesystem, in GB.'
     required: false
-    default: "2"
+    default: '2'
   swap-size-gb:
-    description: Swap size to create on /mnt, in GiB. Set to 0 to disable.
+    description: 'Swap space to create, in GB.'
     required: false
-    default: "4"
+    default: '4'
   build-mount-path:
-    description: Absolute build mount path. Defaults to GITHUB_WORKSPACE.
+    description: 'Absolute path to the mount point where the build space will be available, defaults to github.workspace if unset.'
     required: false
-    default: ""
-
 runs:
-  using: composite
+  using: "composite"
   steps:
+    - name: Show system
+      shell: bash
+      run: |
+        echo -e "\e[1;32mMemory:\e[0m"
+        free -h
+        echo -e "\e[1;32mStorage:\e[0m"
+        df -Th / /mnt
+        echo
+
     - name: Free disk space
       shell: bash
-      env:
-        ROOT_RESERVE_GB: ${{ inputs.root-reserve-gb }}
-        SWAP_SIZE_GB: ${{ inputs.swap-size-gb }}
-        BUILD_MOUNT_PATH: ${{ inputs.build-mount-path }}
       run: |
-        set -Eeuo pipefail
-
-        readonly GIB=$((1024 * 1024 * 1024))
-        readonly RUNNER_UID="$(id -u)"
-        readonly RUNNER_GID="$(id -g)"
-
-        if [[ ! "$ROOT_RESERVE_GB" =~ ^[0-9]+$ ]]; then
-          echo "::error::root-reserve-gb must be a non-negative integer."
-          exit 1
-        fi
-
-        if [[ ! "$SWAP_SIZE_GB" =~ ^[0-9]+$ ]]; then
-          echo "::error::swap-size-gb must be a non-negative integer."
-          exit 1
-        fi
-
-        ROOT_RESERVE_GB=$((10#$ROOT_RESERVE_GB))
-        SWAP_SIZE_GB=$((10#$SWAP_SIZE_GB))
-
+        BUILD_MOUNT_PATH="${{ inputs.build-mount-path }}"
         if [[ -z "$BUILD_MOUNT_PATH" ]]; then
-          BUILD_MOUNT_PATH="$GITHUB_WORKSPACE"
+          BUILD_MOUNT_PATH="${{ github.workspace }}"
         fi
-
-        if [[ "$BUILD_MOUNT_PATH" != /* || "$BUILD_MOUNT_PATH" == "/" ]]; then
-          echo "::error::build-mount-path must be an absolute path other than /."
-          exit 1
-        fi
-
         sudo mkdir -p "$BUILD_MOUNT_PATH"
-
-        echo "::group::Ubuntu 26.04 temporary directory"
-        tmp_fstype="$(findmnt -n -o FSTYPE --target /tmp || true)"
-        if [[ "$tmp_fstype" == "tmpfs" ]]; then
-          echo "Moving /tmp from tmpfs to the runner disk to avoid tmpfs quota limits."
+        if [[ "$(findmnt -n -o FSTYPE --target /tmp)" == "tmpfs" ]]; then
           sudo systemctl mask tmp.mount || true
           sudo umount -l /tmp
           sudo install -d -m 1777 /tmp
         fi
-        echo "Current /tmp filesystem: $(findmnt -n -o FSTYPE --target /tmp || echo unknown)"
-        echo "::endgroup::"
-
-        echo "::group::Remove preinstalled software not required for OpenWrt builds"
-        llvm_packages=()
-        while IFS= read -r package; do
-          llvm_packages+=("$package")
-        done < <(dpkg-query -W -f='${Package}\n' | grep -E '^(clang|llvm|lld|lldb|libclang[0-9]*(t64)?|libllvm[0-9]*(t64)?|liblldb[0-9]*(t64)?)(-[a-z0-9]+)*$' || true)
-        for list_file in /var/lib/dpkg/info/*.list; do
-          if grep -qE '^/usr/lib/(llvm|clang)-' "$list_file"; then
-            package="$(basename "$list_file" .list)"
-            llvm_packages+=("${package%%:*}")
-          fi
-        done
-        if (( ${#llvm_packages[@]} > 0 )); then
-          mapfile -t llvm_packages < <(printf '%s\n' "${llvm_packages[@]}" | sort -u)
-          sudo DEBIAN_FRONTEND=noninteractive apt-get purge -y "${llvm_packages[@]}"
+        llvm_packages=$(dpkg-query -W -f='${Package}\n' | grep -E '^(clang|llvm|lld|lldb|libclang[0-9]*(t64)?|libllvm[0-9]*(t64)?|liblldb[0-9]*(t64)?)(-[a-z0-9]+)*$' || true)
+        if [[ -n "$llvm_packages" ]]; then
+          sudo DEBIAN_FRONTEND=noninteractive apt-get purge -y $llvm_packages
         fi
-        sudo find /opt -mindepth 1 -maxdepth 1 ! -iname '*runner*' -exec rm -rf -- {} +
-        sudo rm -rf \
-          /usr/local/lib/android \
-          /usr/lib/google-cloud-sdk \
-          /usr/lib/jvm \
-          /usr/lib/clang-* \
-          /usr/lib/llvm-* \
-          /usr/local/aws* \
-          /usr/local/julia* \
-          /usr/local/share/chromium \
-          /usr/local/share/powershell \
-          /usr/local/share/vcpkg \
-          /usr/share/dotnet \
-          /usr/share/swift
+        sudo find /opt -mindepth 1 -maxdepth 1 ! -name "*runner*" -exec rm -rf {} \;
+        sudo rm -rf /usr/local/lib/android \
+         /usr/lib/google-cloud-sdk \
+         /usr/lib/jvm \
+         /usr/lib/clang-* \
+         /usr/lib/llvm-* \
+         /usr/local/aws* \
+         /usr/local/julia* \
+         /usr/local/share/{chromium,powershell,vcpkg} \
+         /usr/share/dotnet \
+         /usr/share/swift
         for link in /etc/alternatives/*; do
           if [[ -L "$link" && ! -e "$link" ]]; then
             sudo rm -f "$link" "/var/lib/dpkg/alternatives/$(basename "$link")"
           fi
         done
         sudo find /usr/bin /usr/local/bin -maxdepth 1 -xtype l -delete
-        echo "::endgroup::"
-
-        echo "::group::Configure swap"
         sudo swapoff -a
-        sudo rm -f /swapfile /mnt/swapfile
-
-        if (( SWAP_SIZE_GB > 0 )); then
-          available_mnt="$(df -B1 --output=avail /mnt | tail -n 1 | tr -d ' ')"
-          required_swap=$((SWAP_SIZE_GB * GIB))
-          if (( available_mnt < required_swap + GIB )); then
-            echo "::error::Not enough free space on /mnt to create $SWAP_SIZE_GB GiB swap."
-            exit 1
-          fi
-
-          sudo fallocate -l "$SWAP_SIZE_GB"G /mnt/swapfile
+        sudo rm -f /swapfile
+        if [[ "${{ inputs.swap-size-gb }}" != 0 ]]; then
+          echo "::group::  Create SWAP"
+          sudo fallocate -l "${{ inputs.swap-size-gb }}G" /mnt/swapfile
           sudo chmod 600 /mnt/swapfile
           sudo mkswap /mnt/swapfile
           sudo swapon /mnt/swapfile
+          echo "::endgroup::"
         fi
-        echo "::endgroup::"
-
-        echo "::group::Prepare build storage"
-        root_device="$(stat -c '%d' /)"
-        mnt_device="$(stat -c '%d' /mnt)"
-
-        if [[ "$root_device" != "$mnt_device" ]]; then
-          required_tools=(losetup pvcreate vgcreate vgs lvcreate mkfs.xfs)
-          missing_tools=()
-
-          for tool in "${required_tools[@]}"; do
-            if ! command -v "$tool" >/dev/null 2>&1; then
-              missing_tools+=("$tool")
-            fi
-          done
-
-          if (( ${#missing_tools[@]} > 0 )); then
-            echo "::warning::Skipping storage integration; missing tools: ${missing_tools[*]}. This action does not install packages or modify APT sources."
-          else
-            root_available="$(df -B1 --output=avail / | tail -n 1 | tr -d ' ')"
-            mnt_available="$(df -B1 --output=avail /mnt | tail -n 1 | tr -d ' ')"
-            root_reserve=$((ROOT_RESERVE_GB * GIB))
-            mnt_reserve=$(((SWAP_SIZE_GB + 1) * GIB))
-
-            if (( root_available <= root_reserve + GIB )); then
-              echo "::warning::Skipping storage integration; insufficient free space on /."
-            elif (( mnt_available <= mnt_reserve )); then
-              echo "::warning::Skipping storage integration; insufficient free space on /mnt."
-            else
-              root_image_size=$((root_available - root_reserve))
-              mnt_image_size=$((mnt_available - mnt_reserve))
-
-              sudo truncate -s "$mnt_image_size" /mnt/mnt.img
-              sudo truncate -s "$root_image_size" /root/root.img
-
-              loop_mnt="$(sudo losetup --find --show /mnt/mnt.img)"
-              loop_root="$(sudo losetup --find --show /root/root.img)"
-
-              vg_name="ghbuild"
-              if sudo vgs "$vg_name" >/dev/null 2>&1; then
-                echo "::error::LVM volume group '$vg_name' already exists."
-                exit 1
-              fi
-
-              sudo pvcreate -ff -y "$loop_mnt" "$loop_root"
-              sudo vgcreate "$vg_name" "$loop_mnt" "$loop_root"
-              sudo lvcreate --yes --extents 100%FREE --name runner "$vg_name"
-              sudo mkfs.xfs -f "/dev/$vg_name/runner"
-              sudo mount "/dev/$vg_name/runner" "$BUILD_MOUNT_PATH"
-            fi
-          fi
-        else
-          echo "/ and /mnt are on the same filesystem; using the available root filesystem space."
+        root_dev=$(df / | awk 'NR==2 {print $1}')
+        mnt_dev=$(df /mnt | awk 'NR==2 {print $1}')
+        if [[ "$root_dev" != "$mnt_dev" ]]; then
+          echo "::group::  Create Volume Group"
+          mnt_size=$(( $(df -B1 --output=avail /mnt | tail -1) / 1073741824 - ${{ inputs.swap-size-gb }} - 1 ))
+          root_size=$(( $(df -B1 --output=avail / | tail -1) / 1073741824 - ${{ inputs.root-reserve-gb }} ))
+          sudo truncate -s "$mnt_size"G /mnt/mnt.img
+          sudo truncate -s "$root_size"G /root.img
+          loop_mnt=$(sudo losetup --find --show /mnt/mnt.img)
+          loop_root=$(sudo losetup --find --show /root.img)
+          sudo pvcreate "$loop_mnt" "$loop_root"
+          sudo vgcreate github "$loop_mnt" "$loop_root"
+          sudo lvcreate -n runner -l 100%FREE github
+          sudo mkfs.xfs /dev/mapper/github-runner
+          sudo mount /dev/mapper/github-runner "$BUILD_MOUNT_PATH"
+          echo "::endgroup::"
         fi
-
-        sudo chown "$RUNNER_UID:$RUNNER_GID" "$BUILD_MOUNT_PATH"
+        sudo chown -R "$(id -un):$(id -gn)" "$BUILD_MOUNT_PATH"
         sudo sysctl -w vm.drop_caches=3
-        echo "::endgroup::"
 
+    - name: Disk space report after modification
+      shell: bash
+      run: |
+        echo -e "\n\e[1;32mMemory:\e[0m"
+        sudo free -h
+        echo -e "\n\e[1;32mAvailable Storage:\e[0m"
+        sudo df -Th
